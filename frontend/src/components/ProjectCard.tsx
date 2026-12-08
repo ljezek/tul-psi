@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
-import { ExternalLink, Users, Tag, Edit2 } from 'lucide-react';
+import { ExternalLink, Users, Tag, Edit2, BarChart3 } from 'lucide-react';
 import { GitHubLogo } from '@/components/icons/GitHubLogo';
 import { ProjectPublic, UserRole } from '@/types';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -20,6 +20,10 @@ export const ProjectCard = ({ project, onEditProject }: ProjectCardProps) => {
   const isMember = project.members.some(m => m.id === user?.id);
   const isCourseOwner = project.course.lecturers.some(l => l.email === user?.email);
   const canEditProject = user?.role === UserRole.ADMIN || isCourseOwner || isMember;
+  const isStaffForCourse =
+    user?.role === UserRole.ADMIN ||
+    (user?.role === UserRole.LECTURER && project.course.lecturers.some(l => l.id === user.id));
+  const canSeeLecturerResults = isStaffForCourse && !!project.results_unlocked;
 
   // Truncate members list
   const memberNames = project.members.map(m => m.name.split(' ')[0]);
@@ -100,6 +104,19 @@ export const ProjectCard = ({ project, onEditProject }: ProjectCardProps) => {
             isCompact={true}
             className="pt-3 border-t border-slate-50 pointer-events-auto"
           />
+        )}
+
+        {/* Results link for staff (admin or a lecturer of the course) */}
+        {canSeeLecturerResults && (
+          <div className="pt-3 border-t border-slate-50 flex justify-end pointer-events-auto">
+            <Link
+              to={`/lecturer/project/${project.id}/results`}
+              className="inline-flex items-center gap-1 px-2 h-7 rounded-xl border border-fm-orange text-fm-orange hover:bg-fm-orange/5 text-[10px] font-black tracking-wider"
+            >
+              <BarChart3 size={14} />
+              {t('student.show_results')}
+            </Link>
+          </div>
         )}
       </div>
 

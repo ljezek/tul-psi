@@ -12,6 +12,7 @@ import {
   Award,
   Edit2,
   UserPlus,
+  BarChart3,
   X
 } from 'lucide-react';
 import { GitHubLogo } from '@/components/icons/GitHubLogo';
@@ -118,6 +119,8 @@ export const ProjectDetail = () => {
   };
 
   const isMember = user && project?.members.some(m => m.id === user.id);
+  // Only students get the student evaluation card; staff members use the lecturer links.
+  const isStudentMember = isMember && user?.role === UserRole.STUDENT;
   const isOwningLecturer = user && project?.course.lecturers.some(l => l.id === user.id);
   const showLecturerControls = user && (user.role === UserRole.ADMIN || (user.role === UserRole.LECTURER && isOwningLecturer));
   // canEditProject: members and lecturers may edit project details when results are not yet finalized.
@@ -346,7 +349,7 @@ export const ProjectDetail = () => {
                 {showLecturerControls ? t('project.lecturer_links') : t('project.student_links')}
               </p>
               
-              {isMember && (
+              {isStudentMember && (
                 <div className="space-y-4">
                   <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 p-4 shadow-sm">
                     <CourseEvaluationStatusCard 
@@ -383,6 +386,14 @@ export const ProjectDetail = () => {
                     <Button variant="outline" className="w-full justify-start gap-3">
                       <CheckCircle size={18} className="text-fm-orange" />
                       {t('project.evaluate')}
+                    </Button>
+                  </Link>
+                )}
+                {showLecturerControls && project.results_unlocked && (
+                  <Link to={`/lecturer/project/${project.id}/results`} className="block">
+                    <Button variant="outline" className="w-full justify-start gap-3">
+                      <BarChart3 size={18} className="text-fm-orange" />
+                      {t('student.show_results')}
                     </Button>
                   </Link>
                 )}
