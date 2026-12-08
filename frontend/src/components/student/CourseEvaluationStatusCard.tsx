@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { CheckCircle, Clock, ClipboardCheck, BarChart3, XCircle } from 'lucide-react';
-import { ProjectPublic, UserPublic } from '@/types';
+import { ProjectPublic, UserPublic, UserRole } from '@/types';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Button } from '@/components/ui/Button';
 
@@ -19,7 +19,10 @@ export const CourseEvaluationStatusCard = ({
 }: CourseEvaluationStatusCardProps) => {
   const { t } = useLanguage();
 
-  if (!user || !project.members.some(m => m.id === user.id)) {
+  // Student-only card: its links target STUDENT-only routes, and for staff the API returns
+  // every course evaluation in `course_evaluations` (not just their own). Lecturers/admins
+  // who are also project members use the lecturer links instead.
+  if (!user || user.role !== UserRole.STUDENT || !project.members.some(m => m.id === user.id)) {
     return null;
   }
 
