@@ -450,6 +450,66 @@ async def create_project(
     return project
 
 
+async def remove_project_member(session: AsyncSession, project_id: int, user_id: int) -> bool:
+    """Remove *user_id* from *project_id* together with their evaluation data.
+
+    Rows are removed in dependency order to satisfy foreign-key constraints:
+    1. ``peer_feedback`` rows *written by* the member (via their course evaluation)
+    2. ``peer_feedback`` rows *about* the member written by teammates on this project
+    3. The member's ``course_evaluation`` for this project
+    4. The ``project_member`` row
+
+    The user account itself is kept.  Returns ``True`` when the membership row
+    existed and was deleted, ``False`` when the user is not a member (in which
+    case nothing is changed).  The caller is responsible for committing.
+    """
+    membership = (
+        (
+            await session.execute(
+                select(ProjectMember).where(
+                    ProjectMember.project_id == project_id,
+                    ProjectMember.user_id == user_id,
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if membership is None:
+        return False
+
+    project_evaluation_ids = select(CourseEvaluation.id).where(
+        CourseEvaluation.project_id == project_id
+    )
+    member_evaluation_ids = select(CourseEvaluation.id).where(
+        CourseEvaluation.project_id == project_id,
+        CourseEvaluation.student_id == user_id,
+    )
+    await session.execute(
+        delete(PeerFeedback).where(PeerFeedback.course_evaluation_id.in_(member_evaluation_ids))
+    )
+    await session.execute(
+        delete(PeerFeedback).where(
+            PeerFeedback.course_evaluation_id.in_(project_evaluation_ids),
+            PeerFeedback.receiving_student_id == user_id,
+        )
+    )
+    await session.execute(
+        delete(CourseEvaluation).where(
+            CourseEvaluation.project_id == project_id,
+            CourseEvaluation.student_id == user_id,
+        )
+    )
+    await session.execute(
+        delete(ProjectMember).where(
+            ProjectMember.project_id == project_id,
+            ProjectMember.user_id == user_id,
+        )
+    )
+    await session.flush()
+    return True
+
+
 async def delete_project(session: AsyncSession, project_id: int) -> bool:
     """Delete the project with *project_id* and all its dependent rows.
 

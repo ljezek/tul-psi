@@ -22,9 +22,11 @@ from schemas.projects import (
 )
 from services.projects import (
     AlreadyMemberError,
+    MemberNotFoundError,
     PermissionDeniedError,
     ProjectNotFoundError,
     ProjectsService,
+    ResultsUnlockedError,
 )
 
 # ---------------------------------------------------------------------------
@@ -561,6 +563,71 @@ async def test_delete_project_forwards_id_and_user_to_service(client: AsyncClien
     await client.delete("/api/v1/projects/42")
 
     mock_service.delete_project.assert_called_once_with(42, user)
+
+
+# ---------------------------------------------------------------------------
+# DELETE /projects/{project_id}/members/{user_id} — endpoint tests
+# ---------------------------------------------------------------------------
+
+
+def _override_remove_member(side_effect: object = None, role: UserRole = UserRole.ADMIN) -> tuple:
+    """Install user/service overrides with a mocked ``remove_member``; return both mocks."""
+    user = _make_authenticated_user(role)
+    mock_service = _make_service()
+    mock_service.remove_member = AsyncMock(return_value=None, side_effect=side_effect)
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_projects_service] = lambda: mock_service
+    return user, mock_service
+
+
+async def test_remove_member_returns_204(client: AsyncClient) -> None:
+    """DELETE /api/v1/projects/{id}/members/{user_id} must return HTTP 204 on success."""
+    _override_remove_member(role=UserRole.LECTURER)
+
+    response = await client.delete("/api/v1/projects/1/members/42")
+
+    assert response.status_code == 204
+    assert response.content == b""
+
+
+async def test_remove_member_forwards_ids_and_user_to_service(client: AsyncClient) -> None:
+    """The endpoint must forward project id, member id and caller to the service."""
+    user, mock_service = _override_remove_member()
+
+    await client.delete("/api/v1/projects/6/members/42")
+
+    mock_service.remove_member.assert_called_once_with(6, 42, user)
+
+
+async def test_remove_member_returns_401_when_unauthenticated(client: AsyncClient) -> None:
+    """The endpoint must return HTTP 401 for unauthenticated requests."""
+    app.dependency_overrides[get_current_user] = lambda: None
+    app.dependency_overrides[get_projects_service] = lambda: _make_service()
+
+    response = await client.delete("/api/v1/projects/1/members/42")
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected_status"),
+    [
+        (PermissionError("nope"), 403),
+        (ProjectNotFoundError(1), 404),
+        (MemberNotFoundError("not a member"), 404),
+        (ResultsUnlockedError("unlocked"), 409),
+        (RuntimeError("db failure"), 500),
+    ],
+)
+async def test_remove_member_maps_service_errors(
+    client: AsyncClient, side_effect: Exception, expected_status: int
+) -> None:
+    """Service exceptions must map to the documented HTTP status codes."""
+    _override_remove_member(side_effect=side_effect)
+
+    response = await client.delete("/api/v1/projects/1/members/42")
+
+    assert response.status_code == expected_status
 
 
 # ---------------------------------------------------------------------------

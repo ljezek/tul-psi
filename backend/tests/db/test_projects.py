@@ -70,3 +70,48 @@ async def test_db_get_project_returns_project_course_tuple_when_found() -> None:
 
     assert result is not None
     assert result == (project, course)
+
+
+# ---------------------------------------------------------------------------
+# remove_project_member
+# ---------------------------------------------------------------------------
+
+
+def _membership_lookup_result(membership: object | None) -> MagicMock:
+    """Return a mock ``session.execute`` result whose ``scalars().first()`` is *membership*."""
+    result = MagicMock()
+    result.scalars.return_value.first.return_value = membership
+    return result
+
+
+async def test_db_remove_project_member_returns_false_when_not_member() -> None:
+    """``remove_project_member`` must return ``False`` and delete nothing for a non-member."""
+    from db.projects import remove_project_member
+
+    session = AsyncMock()
+    session.execute.return_value = _membership_lookup_result(None)
+
+    removed = await remove_project_member(session, 5, 42)
+
+    assert removed is False
+    # Only the membership lookup ran — no DELETE statements were issued.
+    assert session.execute.await_count == 1
+    session.flush.assert_not_awaited()
+
+
+async def test_db_remove_project_member_deletes_dependent_rows_then_membership() -> None:
+    """``remove_project_member`` must delete feedback, evaluation and membership in FK order."""
+    from db.projects import remove_project_member
+    from models.project_member import ProjectMember
+
+    session = AsyncMock()
+    session.execute.return_value = _membership_lookup_result(MagicMock(spec=ProjectMember))
+
+    removed = await remove_project_member(session, 5, 42)
+
+    assert removed is True
+    # 1 lookup + 4 deletes: authored feedback, received feedback, course evaluation, membership.
+    assert session.execute.await_count == 5
+    tables = [call.args[0].table.name for call in session.execute.await_args_list[1:]]
+    assert tables == ["peer_feedback", "peer_feedback", "course_evaluation", "project_member"]
+    session.flush.assert_awaited_once()

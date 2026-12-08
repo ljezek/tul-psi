@@ -344,6 +344,7 @@ All endpoints are prefixed with `/api/v1`. Authenticated routes rely on an **Htt
 | `GET` | `/projects/{id}` | – | Get project detail |
 | `PATCH` | `/projects/{id}` | STUDENT (member), LECTURER | Update title, description, URLs, technologies |
 | `POST` | `/projects/{id}/members` | STUDENT (member), LECTURER | Add member by email (creates user if needed; sends notification email with login link) |
+| `DELETE` | `/projects/{id}/members/{user_id}` | LECTURER (assigned), ADMIN | Remove member; also deletes their course evaluation and peer feedback written by/about them on this project (user account kept). `409` while results are unlocked |
 
 ```json
 // Project schema
