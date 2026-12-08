@@ -9,9 +9,11 @@ from models.user import UserRole
 from services.projects import (
     AlreadyMemberError,
     InvalidEvaluationDataError,
+    MemberNotFoundError,
     PermissionDeniedError,
     ProjectNotFoundError,
     ProjectsService,
+    ResultsUnlockedError,
 )
 
 # ---------------------------------------------------------------------------
@@ -1162,6 +1164,142 @@ async def test_service_delete_project_succeeds_for_admin() -> None:
         patch.object(session, "commit", new_callable=AsyncMock),
     ):
         await ProjectsService(session).delete_project(5, user)
+
+
+# ---------------------------------------------------------------------------
+# ProjectsService.remove_member unit tests
+# ---------------------------------------------------------------------------
+
+
+async def test_service_remove_member_raises_not_found_when_project_missing() -> None:
+    """``remove_member`` must raise ``ProjectNotFoundError`` when the project does not exist."""
+    session = MagicMock()
+
+    with (
+        patch("services.projects.db_get_project", new_callable=AsyncMock, return_value=None),
+        pytest.raises(ProjectNotFoundError),
+    ):
+        await ProjectsService(session).remove_member(99, 42, _make_admin_user())
+
+
+async def test_service_remove_member_raises_permission_error_for_unassigned_lecturer() -> None:
+    """``remove_member`` must raise ``PermissionError`` when the lecturer is not assigned."""
+    project, course = _make_seeding_project_and_course()
+    project.results_unlocked = False
+    session = MagicMock()
+    remove = AsyncMock(return_value=True)
+
+    with (
+        patch(
+            "services.projects.db_get_project",
+            new_callable=AsyncMock,
+            return_value=(project, course),
+        ),
+        patch("services.auth.get_course_lecturers", new_callable=AsyncMock, return_value={1: []}),
+        patch("services.projects.db_remove_project_member", remove),
+        pytest.raises(PermissionError),
+    ):
+        await ProjectsService(session).remove_member(5, 42, _make_lecturer_user())
+
+    remove.assert_not_awaited()
+
+
+async def test_service_remove_member_raises_permission_error_for_student() -> None:
+    """``remove_member`` must refuse students, including members of the project."""
+    project, course = _make_seeding_project_and_course()
+    project.results_unlocked = False
+    session = MagicMock()
+    remove = AsyncMock(return_value=True)
+
+    with (
+        patch(
+            "services.projects.db_get_project",
+            new_callable=AsyncMock,
+            return_value=(project, course),
+        ),
+        patch("services.auth.get_course_lecturers", new_callable=AsyncMock, return_value={1: []}),
+        patch("services.projects.db_remove_project_member", remove),
+        pytest.raises(PermissionError),
+    ):
+        await ProjectsService(session).remove_member(5, 42, _make_student_user(42))
+
+    remove.assert_not_awaited()
+
+
+async def test_service_remove_member_raises_conflict_when_results_unlocked() -> None:
+    """``remove_member`` must raise ``ResultsUnlockedError`` once results are unlocked."""
+    project, course = _make_seeding_project_and_course()
+    project.results_unlocked = True
+    session = MagicMock()
+    remove = AsyncMock(return_value=True)
+
+    with (
+        patch(
+            "services.projects.db_get_project",
+            new_callable=AsyncMock,
+            return_value=(project, course),
+        ),
+        patch("services.projects.db_remove_project_member", remove),
+        pytest.raises(ResultsUnlockedError),
+    ):
+        await ProjectsService(session).remove_member(5, 42, _make_admin_user())
+
+    remove.assert_not_awaited()
+
+
+async def test_service_remove_member_raises_member_not_found_for_non_member() -> None:
+    """``remove_member`` must raise ``MemberNotFoundError`` and not commit for a non-member."""
+    project, course = _make_seeding_project_and_course()
+    project.results_unlocked = False
+    session = MagicMock()
+    session.commit = AsyncMock()
+
+    with (
+        patch(
+            "services.projects.db_get_project",
+            new_callable=AsyncMock,
+            return_value=(project, course),
+        ),
+        patch(
+            "services.projects.db_remove_project_member",
+            new_callable=AsyncMock,
+            return_value=False,
+        ),
+        pytest.raises(MemberNotFoundError),
+    ):
+        await ProjectsService(session).remove_member(5, 42, _make_admin_user())
+
+    session.commit.assert_not_awaited()
+
+
+async def test_service_remove_member_succeeds_for_assigned_lecturer() -> None:
+    """``remove_member`` must remove the member and commit for an assigned lecturer."""
+    project, course = _make_seeding_project_and_course()
+    project.results_unlocked = False
+    session = MagicMock()
+    session.commit = AsyncMock()
+    lecturer = _make_lecturer_user(7)
+    assigned = MagicMock()
+    assigned.id = 7
+    remove = AsyncMock(return_value=True)
+
+    with (
+        patch(
+            "services.projects.db_get_project",
+            new_callable=AsyncMock,
+            return_value=(project, course),
+        ),
+        patch(
+            "services.auth.get_course_lecturers",
+            new_callable=AsyncMock,
+            return_value={1: [assigned]},
+        ),
+        patch("services.projects.db_remove_project_member", remove),
+    ):
+        await ProjectsService(session).remove_member(5, 42, lecturer)
+
+    remove.assert_awaited_once_with(session, 5, 42)
+    session.commit.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

@@ -47,6 +47,9 @@ from db.projects import (
     lock_project_results as db_lock_project_results,
 )
 from db.projects import (
+    remove_project_member as db_remove_project_member,
+)
+from db.projects import (
     unlock_project_results as db_unlock_project_results,
 )
 from db.projects import (
@@ -242,6 +245,14 @@ class ProjectNotFoundError(Exception):
 
 class AlreadyMemberError(Exception):
     """Raised when the target user is already a member of the project."""
+
+
+class MemberNotFoundError(Exception):
+    """Raised when the target user is not a member of the project."""
+
+
+class ResultsUnlockedError(Exception):
+    """Raised when a change is refused because the project results are already unlocked."""
 
 
 class EvaluationConflictError(Exception):
@@ -875,6 +886,47 @@ class ProjectsService:
         await require_course_manage_access(self._session, course.id, requester)
         await db_delete_project(self._session, project_id)
         await self._session.commit()
+
+    async def remove_member(self, project_id: int, member_id: int, requester: User) -> None:
+        """Remove the user *member_id* from the project identified by *project_id*.
+
+        The member's course evaluation for this project and all peer feedback
+        written by or about them on this project are deleted with the membership;
+        the user account itself is kept.
+
+        Raises ``ProjectNotFoundError`` when the project does not exist,
+        ``PermissionError`` when *requester* is not an admin or assigned lecturer,
+        ``ResultsUnlockedError`` when the project results are already unlocked
+        (lock them first so published scores do not change silently), and
+        ``MemberNotFoundError`` when *member_id* is not a member of the project.
+        """
+        row = await db_get_project(self._session, project_id)
+        if row is None:
+            raise ProjectNotFoundError(project_id)
+
+        project, course = row
+        if course.id is None:
+            raise ValueError(f"Course returned from DB has no id: {course!r}")
+
+        await require_course_manage_access(self._session, course.id, requester)
+
+        if project.results_unlocked:
+            raise ResultsUnlockedError(
+                f"Project {project_id} results are unlocked; lock them before removing members."
+            )
+
+        removed = await db_remove_project_member(self._session, project_id, member_id)
+        if not removed:
+            raise MemberNotFoundError(f"User {member_id} is not a member of project {project_id}.")
+        await self._session.commit()
+        logger.info(
+            "Project member removed.",
+            extra={
+                "project_id": project_id,
+                "member_id": member_id,
+                "requester_id": requester.id,
+            },
+        )
 
     async def unlock_project(self, project_id: int, requester: User) -> ProjectPublic:
         """Set ``results_unlocked=True`` on the project identified by *project_id*.

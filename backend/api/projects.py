@@ -23,9 +23,11 @@ from services.projects import (
     AlreadyMemberError,
     EvaluationConflictError,
     InvalidEvaluationDataError,
+    MemberNotFoundError,
     PermissionDeniedError,
     ProjectNotFoundError,
     ProjectsService,
+    ResultsUnlockedError,
 )
 
 logger = logging.getLogger(__name__)
@@ -225,6 +227,63 @@ async def add_project_member(
             extra={"project_id": project_id, "user_id": current_user.id},
         )
         raise HTTPException(status_code=500, detail="Internal server error.") from None
+
+
+@router.delete(
+    "/{project_id}/members/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    response_model=None,
+    summary="Remove project member",
+    description=(
+        "Removes the user from the project team. The member's course evaluation for "
+        "this project and all peer feedback written by or about them on this project "
+        "are deleted; the user account itself is kept. "
+        "Only accessible to admin users or lecturers assigned to the project's course. "
+        "Refused with 409 while the project results are unlocked."
+    ),
+)
+async def remove_project_member(
+    project_id: int,
+    user_id: int,
+    current_user: User = Depends(require_current_user),
+    service: ProjectsService = Depends(get_projects_service),
+) -> Response:
+    """Remove ``user_id`` from the project identified by ``project_id``.
+
+    Raises HTTP 401 when unauthenticated, HTTP 403 when the caller is not an admin
+    or assigned lecturer, HTTP 404 when the project does not exist or the user is
+    not a member, and HTTP 409 when the project results are unlocked.
+    """
+    try:
+        await service.remove_member(project_id, user_id, current_user)
+    except ProjectNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Project {project_id} not found.",
+        ) from None
+    except PermissionError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorised to remove members from this project.",
+        ) from None
+    except MemberNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User {user_id} is not a member of project {project_id}.",
+        ) from None
+    except ResultsUnlockedError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Project results are unlocked; lock them before removing members.",
+        ) from None
+    except Exception:
+        logger.exception(
+            "Failed to remove project member",
+            extra={"project_id": project_id, "member_id": user_id},
+        )
+        raise HTTPException(status_code=500, detail="Internal server error.") from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
